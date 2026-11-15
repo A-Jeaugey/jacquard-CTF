@@ -40,7 +40,7 @@ toits et volets au trait sur `--nuit`, les portes `--eau` ; motifs `#jq-assises`
 | `--toit` | `#221E29` | toits, silhouettes, façades des quartiers mis en retrait |
 | `--douce` | `#BCB3C2` | texte secondaire (≥ 6,9:1), bordures des commandes |
 | `--voile` | `#A6BDD1` | texte des éléments verrouillés |
-| `--table` | `#16151C` | la table sous la maquette en volume : fond de la page des défis et voiles sous le texte |
+| `--table` | `#16151C` | la nuit autour de la ville en volume : fond de la page des défis et voiles sous le texte |
 
 Le chaud ne sert jamais d'accent d'interface : il marque seulement ce que l'équipe a gagné.
 
@@ -56,9 +56,9 @@ Limites connues : elle n'a été essayée que sur une carte graphique puissante,
 portable modeste ni sur un téléphone ; et les tests de bout en bout tournent dans un
 navigateur sans carte graphique, donc sur le repli à plat.
 
-Après la bande-annonce en 3D, le plan de nuit devient la maquette du film : Lyon posée sur une
-table, les huit immeubles en volume entre la Saône et le Rhône, rendue en temps réel
-(three.js, `lib/maquette3d.ts`, `components/ville/Ville3D.svelte`). Sur bureau, elle occupe
+Après la bande-annonce en 3D, le plan de nuit devient la maquette du film : Lyon la nuit, les
+huit immeubles en volume entre la Saône et le Rhône, rendue en temps réel (three.js,
+`lib/maquette3d.ts`, `components/ville/Ville3D.svelte`). Sur bureau, elle occupe
 toute la fenêtre, sous l'en-tête et sous les colonnes de texte ; sur tablette et téléphone,
 c'est un bloc au-dessus de la liste. Elle reste l'unique audace de la page.
 
@@ -71,11 +71,22 @@ c'est un bloc au-dessus de la liste. Elle reste l'unique audace de la page.
   couronne de la tour éclairent et rayonnent (un éclat au-dessus d'un seuil, comme dans le
   film) ; une lueur chaude grandit devant un quartier à mesure qu'il est gagné. C'est la seule
   exception à « aucune ombre, aucun halo » : rien de tel sur un élément d'interface.
+- **Les alentours** : le plan n'a pas de bord (la planche carrée du film n'est pas montrée).
+  Le sol continue ; les deux fleuves se prolongent en amont et en aval jusqu'à se perdre dans
+  la nuit, leurs rives pâlissant hors du plan ; une ville basse entoure les huit immeubles,
+  en îlots de maisons séparés par des rues. Ces maisons sont sombres, sans fenêtre, jamais
+  allumées : la lumière reste celle des défis. Elles laissent libres les quais, les abords
+  et le parvis de chaque immeuble (là où son nom est écrit), et sont d'autant plus basses
+  qu'elles en sont proches. Le sol et les maisons s'assombrissent en s'éloignant du plan, et
+  la brume commence derrière le sujet, d'aussi loin qu'on le regarde. La ville est tirée
+  d'une graine fixe : la même à chaque affichage.
+- **Ombres** : douces, comme dans le film. Le pylône de Fourvière n'en porte pas : son
+  treillis est plus fin qu'un point de la carte des ombres.
 - **Trois voiles `--table`** rendent le texte lisible sur la scène, comme les titres du film :
   sous l'en-tête, sous les colonnes de droite, en bas sous la légende. Ce sont les seuls
   dégradés du site.
-- **Une fenêtre par défi, posée par le site** : la maquette (`public/ville/lyon.glb`) ne
-  contient que les volumes. Les fenêtres et le fil viennent de `lib/ville.ts`, comme sur le
+- **Une fenêtre par défi, posée par le site** : de la maquette (`public/ville/lyon.glb`), le
+  site ne montre que les immeubles et les ponts. Les fenêtres et le fil viennent de `lib/ville.ts`, comme sur le
   plan à plat ; si un quartier n'a pas le nombre de défis du dessin, un pan de pierre recouvre
   les niches et les fenêtres sont posées en applique.
 - **Fenêtre disponible** : éteinte, cernée de `--claire` (2 px à l'écran ; 3 px survolée,
@@ -132,7 +143,10 @@ verticales restent droites.
 La maquette est produite par Blender à partir des dessins de `lib/ville.ts`, par le script
 `video/3d/exporter_web.py` du pack Traboules (dépôt privé de l'événement), qui écrit
 `public/ville/lyon.glb` et `lyon.json`. Les matières sont reprises par nom dans
-`lib/maquette3d.ts`.
+`lib/maquette3d.ts`, et toutes les faces se voient des deux côtés : le rendu du film ne tenait
+pas compte de leur sens (les facettes du toit de Confluence sont tournées vers l'intérieur).
+Le sol, les fleuves (d'après `RIVIERES`, dans `lib/ville.ts`) et la ville basse sont dessinés
+par le site ; la planche et les fleuves du fichier restent cachés.
 
 ## Typographie
 

@@ -1,6 +1,8 @@
 // La ville en volume (frontend/DESIGN.md) : la maquette du plan de Lyon rendue en temps réel.
-// Le fichier public/ville/lyon.glb porte les volumes (planche, fleuves, ponts, immeubles) ;
-// les fenêtres des défis et les fils de soie sont posés ici, d'après les défis de l'équipe.
+// Le fichier public/ville/lyon.glb porte les volumes (ponts, immeubles) ; les fenêtres des
+// défis et les fils de soie sont posés ici, d'après les défis de l'équipe, ainsi que le sol,
+// les fleuves et la ville basse qui entoure le plan (la planche et les fleuves du fichier,
+// faits pour le film, s'arrêtent au bord d'un carré : ils ne sont pas montrés).
 // Ce module est chargé à la demande (three.js pèse lourd) : rien d'autre ne doit l'importer
 // que Ville3D.svelte, par un import dynamique.
 //
@@ -55,7 +57,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 
-import type { Etat, Fen } from "./ville";
+import { PONTS, RIVIERES, type Etat, type Fen } from "./ville";
 
 // ---------------------------------------------------------------- ce que la page fournit
 
@@ -155,8 +157,11 @@ const MATIERES: Record<string, { couleur: string; rugosite: number; metal?: numb
   "métal": { couleur: "#8a93a0", rugosite: 0.4, metal: 0.3 },
   "métal sombre": { couleur: "#444b59", rugosite: 0.35, metal: 0.3 },
   fonte: { couleur: "#4d4958", rugosite: 0.45, metal: 0.25 },
-  planche: { couleur: "#3d3847", rugosite: 0.85 },
 };
+/** Le sol sous les immeubles, et ce qu'il devient loin du plan, là où la nuit le reprend. */
+const SOL = { pres: "#3d3847", loin: "#1b1921" };
+/** Les pierres de la ville basse : celles des immeubles, en plus sombre. */
+const PIERRES_BASSES = ["#5d5567", "#585162", "#615763"];
 const PIERRES: Record<string, string[]> = {
   fourviere: ["#9792a3"],
   "vieux-lyon": ["#99878f", "#9b8d88", "#908598"],
@@ -319,6 +324,183 @@ const BORD_QUAI = 2.6;
 const NIVEAU_EAU = -1.6;
 const HAUTEUR_OEIL = 3.2;
 
+// ---------------------------------------------------------------- les alentours du plan
+
+/** Le milieu du plan, en mètres, et jusqu'où portent les ombres de la lune autour de lui. */
+const CENTRE = { x: 30, z: 32.5 };
+const PORTEE_OMBRES = 95;
+/** La ville basse qui entoure les huit immeubles : jusqu'où elle va, et le pas de sa trame. */
+const RAYON_ALENTOURS = 300;
+const TRAME = 5.6;
+/** Les fleuves hors du plan, en unités du dessin (lib/ville.ts donne leur tracé sur le plan) :
+ * la Saône et le Rhône arrivent du nord, le fleuve réuni repart vers le sud. Ils vont plus
+ * loin que la ville : c'est la nuit qui les efface, pas une coupe. */
+const AMONT: [number, number][][] = [
+  [
+    [40, -3400],
+    [170, -1900],
+    [215, -900],
+    [190, -300],
+  ],
+  [
+    [3300, -2700],
+    [2050, -1500],
+    [1150, -640],
+    [760, -293],
+  ],
+];
+const AVAL: [number, number][] = [
+  [254, 1100],
+  [300, 1900],
+  [470, 2900],
+  [800, 4200],
+];
+
+const lisser = (a: number, b: number, v: number): number => {
+  const k = borner((v - a) / (b - a), 0, 1);
+  return k * k * (3 - 2 * k);
+};
+/** La lumière baisse en s'éloignant du plan : 1 sur le plan, 0 au bout de la ville. */
+const penombre = (x: number, z: number): number => 1 - lisser(42, 250, Math.hypot(x - CENTRE.x, z - CENTRE.z));
+
+/** Une ligne brisée, en mètres, recoupée en tronçons d'au plus `pas`. */
+function recouper(points: [number, number][], pas: number): Vector2[] {
+  const ligne: Vector2[] = [];
+  points.forEach(([x, z], i) => {
+    const p = new Vector2(x * U, z * U);
+    const avant = ligne[ligne.length - 1];
+    if (i > 0 && avant) {
+      const morceaux = Math.ceil(avant.distanceTo(p) / pas);
+      const depart = avant.clone();
+      for (let k = 1; k < morceaux; k++) ligne.push(depart.clone().lerp(p, k / morceaux));
+    }
+    ligne.push(p);
+  });
+  return ligne;
+}
+
+/** Une bande à plat, de largeur constante, le long d'une ligne (raccords en onglet, comme dans
+ * le film). `eclat` donne la force de sa couleur en chaque point. */
+function ruban(ligne: Vector2[], largeur: number, y: number, eclat?: (x: number, z: number) => number): BufferGeometry {
+  const travers = (d: Vector2): Vector2 => new Vector2(-d.y, d.x);
+  const bords = ligne.map((p, i) => {
+    const precedent = ligne[i - 1];
+    const suivant = ligne[i + 1];
+    const avant = precedent ? p.clone().sub(precedent).normalize() : null;
+    const apres = suivant ? suivant.clone().sub(p).normalize() : null;
+    const un = avant ?? apres ?? new Vector2(0, 1);
+    const n = travers(un.clone().add(apres ?? un).normalize());
+    const k = largeur / 2 / Math.max(0.3, n.dot(travers(un)));
+    return [p.clone().addScaledVector(n, -k), p.clone().addScaledVector(n, k)] as const;
+  });
+  const positions: number[] = [];
+  const normales: number[] = [];
+  const couleurs: number[] = [];
+  bords.forEach(([a0, b0], i) => {
+    const suite = bords[i + 1];
+    if (!suite) return;
+    const [a1, b1] = suite;
+    for (const p of [a0, a1, b1, a0, b1, b0]) {
+      positions.push(p.x, y, p.y);
+      normales.push(0, 1, 0);
+      const e = eclat ? eclat(p.x, p.y) : 1;
+      couleurs.push(e, e, e);
+    }
+  });
+  const geometrie = new BufferGeometry();
+  geometrie.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometrie.setAttribute("normal", new Float32BufferAttribute(normales, 3));
+  geometrie.setAttribute("color", new Float32BufferAttribute(couleurs, 3));
+  return geometrie;
+}
+
+/** Le sol : un grand disque dont la couleur passe de celle du plan à celle de la nuit. */
+function disqueDuSol(pres: Color, loin: Color): BufferGeometry {
+  const rayons = [25, 40, 55, 70, 90, 115, 145, 180, 230, 300, 420, 700, 1500];
+  const secteurs = 72;
+  const positions = [CENTRE.x, 0, CENTRE.z];
+  const couleurs = [pres.r, pres.g, pres.b];
+  const indices: number[] = [];
+  rayons.forEach((rayon, anneau) => {
+    for (let s = 0; s < secteurs; s++) {
+      const angle = (s / secteurs) * Math.PI * 2;
+      const x = CENTRE.x + Math.cos(angle) * rayon;
+      const z = CENTRE.z + Math.sin(angle) * rayon;
+      const c = loin.clone().lerp(pres, penombre(x, z));
+      positions.push(x, 0, z);
+      couleurs.push(c.r, c.g, c.b);
+      const ici = 1 + anneau * secteurs + s;
+      const voisin = 1 + anneau * secteurs + ((s + 1) % secteurs);
+      if (anneau === 0) indices.push(0, voisin, ici);
+      else indices.push(ici - secteurs, voisin - secteurs, voisin, ici - secteurs, voisin, ici);
+    }
+  });
+  const geometrie = new BufferGeometry();
+  geometrie.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometrie.setAttribute("normal", new Float32BufferAttribute(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  geometrie.setAttribute("color", new Float32BufferAttribute(couleurs, 3));
+  geometrie.setIndex(indices);
+  return geometrie;
+}
+
+type Toit = "plat" | "pignon" | "croupe";
+/** Une maison de la ville basse, dans un cube d'un mètre posé au sol : des murs, et un toit
+ * plus sombre (terrasse, deux pans ou quatre pans). Chaque maison en est une copie étirée. */
+function maison(toit: Toit): BufferGeometry {
+  const e = toit === "plat" ? 1 : 0.68;
+  const f = toit === "croupe" ? 0.22 : 0.5;
+  type Point = [number, number, number];
+  const bas: Point[] = [
+    [-0.5, 0, -0.5],
+    [0.5, 0, -0.5],
+    [0.5, 0, 0.5],
+    [-0.5, 0, 0.5],
+  ];
+  const haut = bas.map(([x, , z]): Point => [x, e, z]);
+  const [a, b, c, d] = haut as [Point, Point, Point, Point];
+  // Toutes les faces sont tournées vers l'extérieur : les ombres en dépendent.
+  const faces: { points: Point[]; ton: number }[] = bas.map((p, i) => ({ points: [bas[(i + 1) % 4] as Point, p, haut[i] as Point, haut[(i + 1) % 4] as Point], ton: 1 }));
+  const sombre = 0.85;
+  if (toit === "plat") {
+    faces.push({ points: [a, d, c, b], ton: sombre });
+  } else {
+    const nord: Point = [0, 1, -f];
+    const sud: Point = [0, 1, f];
+    faces.push({ points: [a, d, sud, nord], ton: sombre }, { points: [b, nord, sud, c], ton: sombre });
+    faces.push({ points: [a, nord, b], ton: toit === "croupe" ? sombre : 1 }, { points: [d, c, sud], ton: toit === "croupe" ? sombre : 1 });
+  }
+  const positions: number[] = [];
+  const couleurs: number[] = [];
+  for (const { points, ton } of faces) {
+    const premier = points[0] as Point;
+    for (let i = 1; i < points.length - 1; i++) {
+      for (const p of [premier, points[i] as Point, points[i + 1] as Point]) {
+        positions.push(...p);
+        couleurs.push(ton, ton, ton);
+      }
+    }
+  }
+  const geometrie = new BufferGeometry();
+  geometrie.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometrie.setAttribute("color", new Float32BufferAttribute(couleurs, 3));
+  geometrie.computeVertexNormals();
+  return geometrie;
+}
+
+/** La distance d'un point à une ligne brisée. */
+function versLaLigne(x: number, z: number, ligne: Vector2[]): number {
+  let distance = Infinity;
+  for (let i = 0; i < ligne.length - 1; i++) {
+    const a = ligne[i] as Vector2;
+    const b = ligne[i + 1] as Vector2;
+    const dx = b.x - a.x;
+    const dz = b.y - a.y;
+    const k = borner(((x - a.x) * dx + (z - a.y) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    distance = Math.min(distance, Math.hypot(x - a.x - dx * k, z - a.y - dz * k));
+  }
+  return distance;
+}
+
 export class Maquette {
   private rendu: WebGLRenderer;
   private scene = new Scene();
@@ -384,6 +566,7 @@ export class Maquette {
     if (!this.quai) this.scene.fog = new Fog(nuit, 190, 520);
     this.construireDecor(modele, meta);
     if (this.quai) this.alignerSurLeQuai(modele);
+    else this.entourer();
     this.rendu.shadowMap.needsUpdate = true;
 
     // L'éclat des lumières : ce qui dépasse le seuil rayonne, comme dans la bande-annonce.
@@ -409,16 +592,16 @@ export class Maquette {
       if (!m) {
         const simple = MATIERES[nom];
         const taille = /^pierre (.+) (\d)$/.exec(nom);
-        if (nom === "rive" || nom === "couronne") m = new MeshBasicMaterial({ color: lueur(COULEURS.lumen, nom === "rive" ? 0.92 : 1.05) });
-        // L'eau passe toujours devant sa rive, même vue de très loin.
-        else if (nom === "eau") m = new MeshStandardMaterial({ color: "#0c0d12", roughness: 0.3, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        if (nom === "couronne") m = new MeshBasicMaterial({ color: lueur(COULEURS.lumen, 1.05) });
         else if (taille) m = pierre(PIERRES[taille[1] ?? ""]?.[Number(taille[2]) - 1] ?? "#8d8496", 0.82, 0.3);
         else if (nom === "socle") m = pierre("#6d6577", 0.82, 0.42);
         else if (simple) m = new MeshStandardMaterial({ color: simple.couleur, roughness: simple.rugosite, metalness: simple.metal ?? 0 });
         else m = new MeshStandardMaterial({ color: "#6d6577", roughness: 0.8 });
         m.name = nom;
-        // Les surfaces sans épaisseur (eau, vitres, portes, rives) se voient des deux côtés.
-        if (["eau", "rive", "vitre", "porte"].includes(nom)) m.side = DoubleSide;
+        // Toutes les faces se voient des deux côtés : la maquette vient du film, dont le rendu
+        // ne tenait pas compte du sens des faces (les facettes du toit de Confluence, les
+        // vitres, les portes sont tournées vers l'intérieur ou sans épaisseur).
+        m.side = DoubleSide;
         matieres.set(nom, m);
       }
       return m;
@@ -434,38 +617,38 @@ export class Maquette {
     const pierres = new Map<string, Material>();
     modele.traverse((objet) => {
       if (!(objet instanceof Mesh)) return;
+      // La planche et les fleuves du film : le sol et les fleuves sont refaits ici, sans bord.
+      if (["planche", "eau", "rive"].includes(String(objet.userData.role))) {
+        objet.visible = false;
+        return;
+      }
       const nom = (objet.material as Material).name;
       objet.material = matiere(nom);
-      const lumineux = nom === "rive" || nom === "couronne";
-      objet.castShadow = !lumineux && nom !== "eau" && nom !== "planche";
-      objet.receiveShadow = !lumineux;
+      // Le treillis du pylône de Fourvière est plus fin qu'un point de la carte des ombres :
+      // son ombre ne serait que du bruit sur le toit voisin.
+      objet.castShadow = nom !== "couronne" && nom !== "fonte";
+      objet.receiveShadow = nom !== "couronne";
       const quartier = donnee(objet, "quartier");
       if (quartier && nom.startsWith("pierre") && !pierres.has(quartier)) pierres.set(quartier, objet.material as Material);
     });
     this.scene.add(modele);
 
-    if (!this.quai) {
-      const table = new Mesh(new PlaneGeometry(4000, 4000), new MeshStandardMaterial({ color: "#1d1a23", roughness: 0.9 }));
-      table.rotation.x = -Math.PI / 2;
-      table.position.set(30, -0.8, 32);
-      table.receiveShadow = true;
-      this.scene.add(table);
-    }
-
-    // La lune (d'où viennent les ombres) et le ciel de nuit.
-    this.lune.position.set(30 - 0.55 * 90, 0.7 * 90, 32 + 0.45 * 90);
-    this.lune.target.position.set(30, 0, 32);
+    // La lune (d'où viennent les ombres) et le ciel de nuit. Des ombres douces, comme dans le
+    // film : dures, celle des créneaux de Fourvière déchirait son toit.
+    this.lune.position.set(CENTRE.x - 0.55 * 90, 0.7 * 90, CENTRE.z + 0.45 * 90);
+    this.lune.target.position.set(CENTRE.x, 0, CENTRE.z);
     this.lune.castShadow = true;
     this.lune.shadow.mapSize.set(4096, 4096);
     this.lune.shadow.bias = -0.0006;
     this.lune.shadow.normalBias = 0.03;
+    this.lune.shadow.radius = 4;
     const ombre = this.lune.shadow.camera;
-    ombre.left = -52;
-    ombre.right = 52;
-    ombre.top = 52;
-    ombre.bottom = -52;
+    ombre.left = -PORTEE_OMBRES;
+    ombre.right = PORTEE_OMBRES;
+    ombre.top = PORTEE_OMBRES;
+    ombre.bottom = -PORTEE_OMBRES;
     ombre.near = 10;
-    ombre.far = 220;
+    ombre.far = 260;
     this.scene.add(this.lune, this.lune.target, new HemisphereLight("#7f86c4", "#241f2c", 0.42));
 
     const racines = new Map<string, Object3D>();
@@ -500,6 +683,111 @@ export class Maquette {
         trace: "",
         cache: null,
       });
+    }
+  }
+
+  /** Autour du plan : le sol, sans bord ; les deux fleuves, prolongés jusque dans la nuit ; et
+   * une ville basse et sombre, qui laisse leur place aux huit immeubles, à leur parvis et aux
+   * quais. Rien n'y est allumé : la lumière reste celle des défis. */
+  private entourer(): void {
+    const decor = new Group();
+    decor.name = "alentours";
+    this.scene.add(decor);
+
+    const sol = new Mesh(
+      disqueDuSol(new Color(SOL.pres), new Color(SOL.loin)),
+      // Le sol passe derrière ce qui est posé à plat sur lui (les rives, l'eau), même de loin.
+      new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+    );
+    sol.receiveShadow = true;
+    decor.add(sol);
+
+    // Les fleuves : le tracé du plan, prolongé en amont et en aval. Les rives de lumière froide
+    // faiblissent en s'éloignant ; l'eau passe toujours devant sa rive.
+    const lits = RIVIERES.map((riviere, i) => {
+      const plan = riviere.points.split(" ").map((p): [number, number] => {
+        const [x = "0", z = "0"] = p.split(",");
+        return [Number(x), Number(z)];
+      });
+      const trace = [...(AMONT[i] ?? []), ...plan, ...(i === RIVIERES.length - 1 ? AVAL : [])];
+      return { ligne: recouper(trace, 14), largeur: riviere.largeur * U };
+    });
+    const rive = new MeshBasicMaterial({ color: lueur(COULEURS.lumen, 0.92), vertexColors: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const eau = new MeshStandardMaterial({ color: "#0c0d12", roughness: 0.3, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    for (const lit of lits) {
+      // Hors du plan, la rive n'est plus qu'un trait pâle : elle ne dispute pas la page au texte.
+      const eclat = (x: number, z: number): number => 0.14 + 0.86 * (1 - lisser(36, 150, Math.hypot(x - CENTRE.x, z - CENTRE.z)));
+      decor.add(new Mesh(ruban(lit.ligne, lit.largeur + 0.45, 0.015, eclat), rive));
+      const nappe = new Mesh(ruban(lit.ligne, lit.largeur, 0.03), eau);
+      nappe.receiveShadow = true;
+      decor.add(nappe);
+    }
+
+    // La ville basse : une maison par case d'une trame, sauf là où il faut de la place.
+    const empreintes = [...this.immeubles.values()].map((immeuble) => {
+      const p = immeuble.racine.position;
+      return { x0: immeuble.mini.x + p.x, x1: immeuble.maxi.x + p.x, z0: immeuble.mini.z + p.z, z1: immeuble.maxi.z + p.z };
+    });
+    const ponts = PONTS.map(([x, y, w]) => ({ x0: x * U - 4, x1: (x + w) * U + 4, z0: (y - 0.5) * U - 1.5, z1: (y + 4.5) * U + 1.5 }));
+    let graine = 20261113;
+    const hasard = (): number => {
+      graine = (graine * 16807) % 2147483647;
+      return graine / 2147483647;
+    };
+    const maisons: Record<Toit, { place: Matrix4; teinte: Color }[]> = { plat: [], pignon: [], croupe: [] };
+    const pierres = PIERRES_BASSES.map((c) => new Color(c));
+    const cases = Math.ceil(RAYON_ALENTOURS / TRAME);
+    for (let i = -cases; i <= cases; i++) {
+      for (let j = -cases; j <= cases; j++) {
+        // Huit tirages par case, toujours : la ville est la même d'un affichage à l'autre.
+        const [t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0, t7 = 0] = Array.from({ length: 8 }, hasard);
+        // Des îlots de maisons serrées, séparés par des rues : une case sur cinq d'ouest en
+        // est, une sur quatre du nord au sud.
+        if (((i % 5) + 5) % 5 === 0 || ((j % 4) + 4) % 4 === 0) continue;
+        const x = CENTRE.x + i * TRAME + (t0 - 0.5) * 0.7;
+        const z = CENTRE.z + j * TRAME + (t1 - 0.5) * 0.7;
+        const rayon = Math.hypot(x - CENTRE.x, z - CENTRE.z);
+        // La ville se défait vers ses bords : des vides, puis plus rien.
+        if (rayon > RAYON_ALENTOURS || t2 > 0.94 - 0.62 * lisser(170, RAYON_ALENTOURS, rayon)) continue;
+        const largeur = 3.7 + 1.6 * t3;
+        const profondeur = 3.7 + 1.6 * t4;
+        const demi = Math.max(largeur, profondeur) / 2;
+        // Les quais restent libres.
+        const quai = Math.min(...lits.map((lit) => versLaLigne(x, z, lit.ligne) - lit.largeur / 2));
+        if (quai < 2.6 + demi) continue;
+        if (ponts.some((p) => x > p.x0 - demi && x < p.x1 + demi && z > p.z0 - demi && z < p.z1 + demi)) continue;
+        // Chaque immeuble garde ses abords et son parvis (là où son nom est écrit), et rien
+        // de haut ne s'approche de lui : la caméra le regarde de trois quarts.
+        let libre = Infinity;
+        let parvis = false;
+        for (const e of empreintes) {
+          libre = Math.min(libre, Math.hypot(Math.max(e.x0 - x, 0, x - e.x1), Math.max(e.z0 - z, 0, z - e.z1)));
+          if (x > e.x0 - 2 - demi && x < e.x1 + 2 + demi && z > e.z1 - 1 && z < e.z1 + 8 + demi) parvis = true;
+        }
+        if (parvis || libre < 3.4 + demi) continue;
+        const hauteur = Math.min(2.2 + 2.6 * t6 * t6 + (t7 > 0.93 ? 1.6 : 0), 1.4 + 0.34 * (libre - demi));
+        if (hauteur < 1.8) continue;
+        const toit: Toit = t7 < 0.42 ? "pignon" : t7 < 0.68 ? "croupe" : "plat";
+        // Le faîte d'est en ouest ou du nord au sud, à quelques degrés près.
+        const place = new Matrix4()
+          .makeTranslation(x, 0, z)
+          .multiply(new Matrix4().makeRotationY((t5 - 0.5) * 0.1 + (t5 < 0.5 ? 0 : Math.PI / 2)))
+          .multiply(new Matrix4().makeScale(largeur, hauteur, profondeur));
+        const teinte = (pierres[Math.floor(t6 * pierres.length)] ?? new Color(PIERRES_BASSES[0])).clone().multiplyScalar(0.34 + 0.66 * penombre(x, z));
+        maisons[toit].push({ place, teinte });
+      }
+    }
+    const pierreBasse = new MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+    for (const toit of ["plat", "pignon", "croupe"] as const) {
+      const liste = maisons[toit];
+      const groupe = new InstancedMesh(maison(toit), pierreBasse, liste.length);
+      liste.forEach(({ place, teinte }, k) => {
+        groupe.setMatrixAt(k, place);
+        groupe.setColorAt(k, teinte);
+      });
+      groupe.castShadow = true;
+      groupe.receiveShadow = true;
+      decor.add(groupe);
     }
   }
 
@@ -1049,6 +1337,11 @@ export class Maquette {
     // Les plans de coupe suivent la distance : de la précision de loin, rien de tronqué de près.
     this.camera.near = borner(this.pose.distance * 0.06, 0.4, 8);
     this.camera.far = this.pose.distance * 3 + 400;
+    // La nuit commence derrière le sujet, d'aussi loin qu'on le regarde : les alentours s'y perdent.
+    if (this.scene.fog instanceof Fog) {
+      this.scene.fog.near = this.pose.distance + 40;
+      this.scene.fog.far = this.pose.distance + 320;
+    }
     this.camera.setViewOffset(this.largeur, this.hauteur, -this.pose.decalage.x * this.largeur, -this.pose.decalage.y * this.hauteur, this.largeur, this.hauteur);
 
     // Les lumières changent en douceur : une fenêtre s'allume, un fil se tend, une lueur monte.
