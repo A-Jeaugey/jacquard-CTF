@@ -71,15 +71,25 @@ c'est un bloc au-dessus de la liste. Elle reste l'unique audace de la page.
   couronne de la tour éclairent et rayonnent (un éclat au-dessus d'un seuil, comme dans le
   film) ; une lueur chaude grandit devant un quartier à mesure qu'il est gagné. C'est la seule
   exception à « aucune ombre, aucun halo » : rien de tel sur un élément d'interface.
-- **Les alentours** : le plan n'a pas de bord (la planche carrée du film n'est pas montrée).
-  Le sol continue ; les deux fleuves se prolongent en amont et en aval jusqu'à se perdre dans
-  la nuit, leurs rives pâlissant hors du plan ; une ville basse entoure les huit immeubles,
-  en îlots de maisons séparés par des rues. Ces maisons sont sombres, sans fenêtre, jamais
-  allumées : la lumière reste celle des défis. Elles laissent libres les quais, les abords
-  et le parvis de chaque immeuble (là où son nom est écrit), et sont d'autant plus basses
-  qu'elles en sont proches. Le sol et les maisons s'assombrissent en s'éloignant du plan, et
-  la brume commence derrière le sujet, d'aussi loin qu'on le regarde. La ville est tirée
-  d'une graine fixe : la même à chaque affichage.
+- **Les alentours : Lyon continue autour du plan**, la même ville que dans la bande-annonce
+  (`public/ville/alentours.json`). Le relief : Fourvière s'élève à l'ouest de la Saône, la
+  Croix-Rousse au nord, entre les fleuves. Les fleuves se prolongent en amont et en aval
+  jusqu'à se perdre dans la nuit, leurs rives pâlissant hors du plan ; des ponts les
+  traversent. Chaque quartier a son tissu : îlots fermés autour de leurs cours dans la
+  Presqu'île et sur la rive gauche, rangs de maisons hautes du Vieux Lyon coupés de
+  traboules, longs immeubles des pentes en terrasses, tours de la Part-Dieu (plus basses que
+  la tour Lumen), halles du port au sud, bois de Fourvière, parc de la Tête d'Or et son lac.
+  Les quais sont bordés de platanes ; rues et quais sont éclairés de réverbères.
+- **Les lumières des alentours suivent les défis.** Fenêtres et réverbères appartiennent
+  chacun au quartier le plus proche : froids sous LUMEN, ils passent à l'ambre à mesure que
+  ses défis sont résolus, d'abord près de son immeuble, puis de plus en plus loin. Sur le
+  grand écran, ils sont éteints plutôt que froids, comme les fenêtres. Au premier affichage,
+  ils sont déjà dans leur état ; une résolution les fait passer à l'ambre en une seconde.
+- **Le décor reste derrière les défis.** Les alentours sont plus sombres et plus bas que les
+  huit immeubles, d'autant plus bas qu'ils en sont proches, et laissent libres les quais, les
+  abords et le parvis de chaque immeuble (là où son nom est écrit). Le sol et les bâtiments
+  s'assombrissent en s'éloignant du plan, et la brume commence derrière le sujet, d'aussi
+  loin qu'on le regarde. Les lumières y sont des points : seules celles des défis rayonnent.
 - **Ombres** : douces, comme dans le film. Le pylône de Fourvière n'en porte pas : son
   treillis est plus fin qu'un point de la carte des ombres.
 - **Trois voiles `--table`** rendent le texte lisible sur la scène, comme les titres du film :
@@ -107,8 +117,10 @@ c'est un bloc au-dessus de la liste. Elle reste l'unique audace de la page.
   pas, le plan à plat s'affiche avec sa mise en page d'origine. Le joueur peut aussi le
   choisir (« Afficher le plan à plat », retenu dans le navigateur).
 - **Coût** : three.js forme un fichier à part (environ 180 ko compressés), chargé seulement
-  par les pages qui montrent la ville ; une scène ne se redessine que lorsque quelque chose
-  bouge (sauf la ronde du grand écran).
+  par les pages qui montrent la ville ; les alentours pèsent environ 165 ko compressés
+  (quelque 4 000 bâtiments, 6 500 arbres, 4 000 lumières, dessinés en copies d'une dizaine de
+  formes). Une scène ne se redessine que lorsque quelque chose bouge (sauf la ronde du grand
+  écran).
 
 ### Le grand écran
 
@@ -142,11 +154,17 @@ verticales restent droites.
 
 La maquette est produite par Blender à partir des dessins de `lib/ville.ts`, par le script
 `video/3d/exporter_web.py` du pack Traboules (dépôt privé de l'événement), qui écrit
-`public/ville/lyon.glb` et `lyon.json`. Les matières sont reprises par nom dans
-`lib/maquette3d.ts`, et toutes les faces se voient des deux côtés : le rendu du film ne tenait
-pas compte de leur sens (les facettes du toit de Confluence sont tournées vers l'intérieur).
-Le sol, les fleuves (d'après `RIVIERES`, dans `lib/ville.ts`) et la ville basse sont dessinés
-par le site ; la planche et les fleuves du fichier restent cachés.
+`public/ville/lyon.glb` (les immeubles et les ponts du plan), `lyon.json` et
+`alentours.json`. Les matières sont reprises par nom dans `lib/maquette3d.ts`, et toutes les
+faces se voient des deux côtés : le rendu du film ne tenait pas compte de leur sens (les
+facettes du toit de Confluence sont tournées vers l'intérieur).
+
+Les alentours sont tirés par `video/3d/alentours.py` (graine fixe) : le relief, le tracé des
+fleuves, les ponts et les lacs, puis chaque bâtiment, arbre et lumière comme une copie
+étirée et tournée d'une des formes du fichier (un cube d'un mètre : toit plat, mansarde,
+pignon, croupe, sheds, arbre, poteau, fenêtre, lanterne). Le film monte le même tirage dans
+Cycles ; le site le met en volume lui-même. Pour changer les alentours, c'est ce script qu'on
+retouche, pas `lib/maquette3d.ts`.
 
 ## Typographie
 

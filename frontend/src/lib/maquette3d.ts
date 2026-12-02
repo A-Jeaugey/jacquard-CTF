@@ -1,8 +1,8 @@
 // La ville en volume (frontend/DESIGN.md) : la maquette du plan de Lyon rendue en temps réel.
-// Le fichier public/ville/lyon.glb porte les volumes (ponts, immeubles) ; les fenêtres des
-// défis et les fils de soie sont posés ici, d'après les défis de l'équipe, ainsi que le sol,
-// les fleuves et la ville basse qui entoure le plan (la planche et les fleuves du fichier,
-// faits pour le film, s'arrêtent au bord d'un carré : ils ne sont pas montrés).
+// Le fichier public/ville/lyon.glb porte les volumes (ponts du plan, immeubles) ; les fenêtres
+// des défis et les fils de soie sont posés ici, d'après les défis de l'équipe. Autour du plan,
+// la ville continue (public/ville/alentours.json) : relief, fleuves, quartiers, arbres et
+// lumières, le même tirage que dans la bande-annonce.
 // Ce module est chargé à la demande (three.js pèse lourd) : rien d'autre ne doit l'importer
 // que Ville3D.svelte, par un import dynamique.
 //
@@ -37,6 +37,7 @@ import {
   PerspectiveCamera,
   PlaneGeometry,
   PointLight,
+  Quaternion,
   Scene,
   Shape,
   ShapeGeometry,
@@ -57,7 +58,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 
-import { PONTS, RIVIERES, type Etat, type Fen } from "./ville";
+import type { Etat, Fen } from "./ville";
 
 // ---------------------------------------------------------------- ce que la page fournit
 
@@ -158,10 +159,6 @@ const MATIERES: Record<string, { couleur: string; rugosite: number; metal?: numb
   "métal sombre": { couleur: "#444b59", rugosite: 0.35, metal: 0.3 },
   fonte: { couleur: "#4d4958", rugosite: 0.45, metal: 0.25 },
 };
-/** Le sol sous les immeubles, et ce qu'il devient loin du plan, là où la nuit le reprend. */
-const SOL = { pres: "#3d3847", loin: "#1b1921" };
-/** Les pierres de la ville basse : celles des immeubles, en plus sombre. */
-const PIERRES_BASSES = ["#5d5567", "#585162", "#615763"];
 const PIERRES: Record<string, string[]> = {
   fourviere: ["#9792a3"],
   "vieux-lyon": ["#99878f", "#9b8d88", "#908598"],
@@ -329,32 +326,47 @@ const HAUTEUR_OEIL = 3.2;
 /** Le milieu du plan, en mètres, et jusqu'où portent les ombres de la lune autour de lui. */
 const CENTRE = { x: 30, z: 32.5 };
 const PORTEE_OMBRES = 95;
-/** La ville basse qui entoure les huit immeubles : jusqu'où elle va, et le pas de sa trame. */
-const RAYON_ALENTOURS = 300;
-const TRAME = 5.6;
-/** Les fleuves hors du plan, en unités du dessin (lib/ville.ts donne leur tracé sur le plan) :
- * la Saône et le Rhône arrivent du nord, le fleuve réuni repart vers le sud. Ils vont plus
- * loin que la ville : c'est la nuit qui les efface, pas une coupe. */
-const AMONT: [number, number][][] = [
-  [
-    [40, -3400],
-    [170, -1900],
-    [215, -900],
-    [190, -300],
-  ],
-  [
-    [3300, -2700],
-    [2050, -1500],
-    [1150, -640],
-    [760, -293],
-  ],
-];
-const AVAL: [number, number][] = [
-  [254, 1100],
-  [300, 1900],
-  [470, 2900],
-  [800, 4200],
-];
+
+/** Les alentours (public/ville/alentours.json), tirés par `video/3d/alentours.py` du pack
+ * Traboules : la même ville que dans la bande-annonce. Les longues listes sont à plat. */
+interface Alentours {
+  /** Le relief : hauteurs en décimètres, ligne par ligne, du nord au sud. */
+  relief: { x0: number; z0: number; pas: number; nx: number; nz: number; h: number[] };
+  /** La couleur du sol sur le plan et loin de lui, et la distance où elle passe de l'une à l'autre. */
+  sol: { pres: string; loin: string; de: number; a: number };
+  fleuves: { points: [number, number][]; largeur: number }[];
+  /** Les ponts hors du plan : x0, x1, z0, z1, hauteur. */
+  ponts: [number, number, number, number, number][];
+  /** Les lacs : centre, rayons, angle. */
+  lacs: [number, number, number, number, number][];
+  teintes: string[];
+  /** Les formes, dans un cube d'un mètre posé au sol (la façade en z = 0,5) : leurs faces, et
+   * le facteur de couleur de chacune (toit plus sombre, tuiles plus rouges). */
+  formes: Record<string, { p: [number, number, number][]; t: [number, number, number] }[]>;
+  noms: string[];
+  /** L'immeuble du plan auquel appartient chaque secteur de lumières. */
+  secteurs: string[];
+  /** Dix nombres par objet : forme, x, y, z, longueur, hauteur, profondeur, angle, teinte, ombre. */
+  batis: number[];
+  arbres: number[];
+  /** Huit nombres par lumière : forme, x, y, z, angle, secteur, rang, force. */
+  lumieres: number[];
+}
+
+/** Les lumières des alentours, une forme à la fois : leur quartier, leur rang d'allumage (les
+ * plus proches de l'immeuble d'abord) et leur force (plus faible loin du plan). */
+interface LumieresAlentours {
+  maillage: InstancedMesh;
+  secteurs: Uint8Array;
+  rangs: Float32Array;
+  forces: Float32Array;
+}
+
+/** Froides sous LUMEN, ambre dans la part gagnée de leur quartier ; sur le grand écran, éteintes
+ * plutôt que froides, comme les fenêtres. */
+const LUEURS_ALENTOURS = { froide: lueur(COULEURS.lumen, 0.6), chaude: lueur(COULEURS.lumignon, 1.25), eteinte: new Color("#0d0e14") };
+/** La taille des lumières : une fenêtre, une lanterne. */
+const TAILLES_LUMIERES: Record<string, [number, number, number]> = { fenetre: [0.3, 0.42, 1], lampe: [0.16, 0.16, 0.16] };
 
 const lisser = (a: number, b: number, v: number): number => {
   const k = borner((v - a) / (b - a), 0, 1);
@@ -367,7 +379,7 @@ const penombre = (x: number, z: number): number => 1 - lisser(42, 250, Math.hypo
 function recouper(points: [number, number][], pas: number): Vector2[] {
   const ligne: Vector2[] = [];
   points.forEach(([x, z], i) => {
-    const p = new Vector2(x * U, z * U);
+    const p = new Vector2(x, z);
     const avant = ligne[ligne.length - 1];
     if (i > 0 && avant) {
       const morceaux = Math.ceil(avant.distanceTo(p) / pas);
@@ -414,7 +426,7 @@ function ruban(ligne: Vector2[], largeur: number, y: number, eclat?: (x: number,
   return geometrie;
 }
 
-/** Le sol : un grand disque dont la couleur passe de celle du plan à celle de la nuit. */
+/** Le sol au-delà du relief : un grand disque, de la couleur du plan à celle de la nuit. */
 function disqueDuSol(pres: Color, loin: Color): BufferGeometry {
   const rayons = [25, 40, 55, 70, 90, 115, 145, 180, 230, 300, 420, 700, 1500];
   const secteurs = 72;
@@ -443,40 +455,47 @@ function disqueDuSol(pres: Color, loin: Color): BufferGeometry {
   return geometrie;
 }
 
-type Toit = "plat" | "pignon" | "croupe";
-/** Une maison de la ville basse, dans un cube d'un mètre posé au sol : des murs, et un toit
- * plus sombre (terrasse, deux pans ou quatre pans). Chaque maison en est une copie étirée. */
-function maison(toit: Toit): BufferGeometry {
-  const e = toit === "plat" ? 1 : 0.68;
-  const f = toit === "croupe" ? 0.22 : 0.5;
-  type Point = [number, number, number];
-  const bas: Point[] = [
-    [-0.5, 0, -0.5],
-    [0.5, 0, -0.5],
-    [0.5, 0, 0.5],
-    [-0.5, 0, 0.5],
-  ];
-  const haut = bas.map(([x, , z]): Point => [x, e, z]);
-  const [a, b, c, d] = haut as [Point, Point, Point, Point];
-  // Toutes les faces sont tournées vers l'extérieur : les ombres en dépendent.
-  const faces: { points: Point[]; ton: number }[] = bas.map((p, i) => ({ points: [bas[(i + 1) % 4] as Point, p, haut[i] as Point, haut[(i + 1) % 4] as Point], ton: 1 }));
-  const sombre = 0.85;
-  if (toit === "plat") {
-    faces.push({ points: [a, d, c, b], ton: sombre });
-  } else {
-    const nord: Point = [0, 1, -f];
-    const sud: Point = [0, 1, f];
-    faces.push({ points: [a, d, sud, nord], ton: sombre }, { points: [b, nord, sud, c], ton: sombre });
-    faces.push({ points: [a, nord, b], ton: toit === "croupe" ? sombre : 1 }, { points: [d, c, sud], ton: toit === "croupe" ? sombre : 1 });
-  }
+/** Le relief : une grille dont la couleur passe de celle du plan à celle de la nuit. */
+function geometrieDuRelief(a: Alentours): BufferGeometry {
+  const { x0, z0, pas, nx, nz, h } = a.relief;
+  const pres = new Color(a.sol.pres);
+  const loin = new Color(a.sol.loin);
   const positions: number[] = [];
   const couleurs: number[] = [];
-  for (const { points, ton } of faces) {
-    const premier = points[0] as Point;
-    for (let i = 1; i < points.length - 1; i++) {
-      for (const p of [premier, points[i] as Point, points[i + 1] as Point]) {
-        positions.push(...p);
-        couleurs.push(ton, ton, ton);
+  const indices: number[] = [];
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) {
+      const x = x0 + i * pas;
+      const z = z0 + j * pas;
+      positions.push(x, (h[j * nx + i] ?? 0) / 10, z);
+      const c = loin.clone().lerp(pres, 1 - lisser(a.sol.de, a.sol.a, Math.hypot(x - CENTRE.x, z - CENTRE.z)));
+      couleurs.push(c.r, c.g, c.b);
+      if (i < nx - 1 && j < nz - 1) {
+        const ici = j * nx + i;
+        indices.push(ici, ici + nx, ici + 1, ici + 1, ici + nx, ici + nx + 1);
+      }
+    }
+  }
+  const geometrie = new BufferGeometry();
+  geometrie.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometrie.setAttribute("color", new Float32BufferAttribute(couleurs, 3));
+  geometrie.setIndex(indices);
+  geometrie.computeVertexNormals();
+  return geometrie;
+}
+
+/** Une forme des alentours en triangles ; chaque face garde son facteur de couleur. */
+function geometrieDeForme(faces: { p: [number, number, number][]; t: [number, number, number] }[]): BufferGeometry {
+  const positions: number[] = [];
+  const couleurs: number[] = [];
+  for (const { p, t } of faces) {
+    const premier = p[0];
+    if (!premier) continue;
+    for (let i = 1; i < p.length - 1; i++) {
+      for (const sommet of [premier, p[i], p[i + 1]]) {
+        if (!sommet) continue;
+        positions.push(...sommet);
+        couleurs.push(...t);
       }
     }
   }
@@ -487,18 +506,10 @@ function maison(toit: Toit): BufferGeometry {
   return geometrie;
 }
 
-/** La distance d'un point à une ligne brisée. */
-function versLaLigne(x: number, z: number, ligne: Vector2[]): number {
-  let distance = Infinity;
-  for (let i = 0; i < ligne.length - 1; i++) {
-    const a = ligne[i] as Vector2;
-    const b = ligne[i + 1] as Vector2;
-    const dx = b.x - a.x;
-    const dz = b.y - a.y;
-    const k = borner(((x - a.x) * dx + (z - a.y) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-    distance = Math.min(distance, Math.hypot(x - a.x - dx * k, z - a.y - dz * k));
-  }
-  return distance;
+/** La place d'un objet des alentours : sa position, sa rotation autour de la verticale, sa taille. */
+const VERTICALE = new Vector3(0, 1, 0);
+function placer(matrice: Matrix4, x: number, y: number, z: number, angle: number, sx: number, sy: number, sz: number): Matrix4 {
+  return matrice.compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(VERTICALE, angle), new Vector3(sx, sy, sz));
 }
 
 export class Maquette {
@@ -534,18 +545,28 @@ export class Maquette {
   private part = 0;
   private partVoulue = 0;
   private dernierRendu = 0;
+  /** Les lumières des alentours, et la part passée à l'ambre dans chaque secteur. */
+  private lumieresAlentours: LumieresAlentours[] = [];
+  private secteursAlentours: string[] = [];
+  private partsAlentours: number[] | null = null;
+  private partsVoulues: number[] = [];
+  private eteintes = false;
 
   /** Charge la maquette et prépare la scène. Échoue si WebGL 2 n'est pas disponible. */
   static async creer(toile: HTMLCanvasElement, options: Options): Promise<Maquette> {
     const base = import.meta.env.BASE_URL;
-    const [gltf, meta] = await Promise.all([
+    const lire = async <T>(nom: string): Promise<T> => {
+      const reponse = await fetch(`${base}ville/${nom}`);
+      if (!reponse.ok) throw new Error(`${nom} introuvable`);
+      return reponse.json() as Promise<T>;
+    };
+    const [gltf, meta, alentours] = await Promise.all([
       new GLTFLoader().loadAsync(`${base}ville/lyon.glb`),
-      fetch(`${base}ville/lyon.json`).then((reponse) => {
-        if (!reponse.ok) throw new Error("lyon.json introuvable");
-        return reponse.json() as Promise<{ quartiers: Record<string, Meta> }>;
-      }),
+      lire<{ quartiers: Record<string, Meta> }>("lyon.json"),
+      // La vue du quai n'a pas d'alentours : ses toits lointains suffisent.
+      options.disposition === "quai" ? Promise.resolve(null) : lire<Alentours>("alentours.json"),
     ]);
-    return new Maquette(toile, options, gltf.scene, meta.quartiers);
+    return new Maquette(toile, options, gltf.scene, meta.quartiers, alentours);
   }
 
   private constructor(
@@ -553,6 +574,7 @@ export class Maquette {
     private options: Options,
     modele: Group,
     meta: Record<string, Meta>,
+    alentours: Alentours | null,
   ) {
     this.quai = options.disposition === "quai";
     this.rendu = new WebGLRenderer({ canvas: toile, antialias: false, powerPreference: "high-performance" });
@@ -566,7 +588,7 @@ export class Maquette {
     if (!this.quai) this.scene.fog = new Fog(nuit, 190, 520);
     this.construireDecor(modele, meta);
     if (this.quai) this.alignerSurLeQuai(modele);
-    else this.entourer();
+    else if (alentours) this.entourer(alentours);
     this.rendu.shadowMap.needsUpdate = true;
 
     // L'éclat des lumières : ce qui dépasse le seuil rayonne, comme dans la bande-annonce.
@@ -617,7 +639,8 @@ export class Maquette {
     const pierres = new Map<string, Material>();
     modele.traverse((objet) => {
       if (!(objet instanceof Mesh)) return;
-      // La planche et les fleuves du film : le sol et les fleuves sont refaits ici, sans bord.
+      // La planche et les fleuves du film, si le fichier les porte encore : le sol et les
+      // fleuves sont ceux des alentours, sans bord.
       if (["planche", "eau", "rive"].includes(String(objet.userData.role))) {
         objet.visible = false;
         return;
@@ -686,108 +709,127 @@ export class Maquette {
     }
   }
 
-  /** Autour du plan : le sol, sans bord ; les deux fleuves, prolongés jusque dans la nuit ; et
-   * une ville basse et sombre, qui laisse leur place aux huit immeubles, à leur parvis et aux
-   * quais. Rien n'y est allumé : la lumière reste celle des défis. */
-  private entourer(): void {
+  /** Autour du plan, la ville continue : le relief (Fourvière, la Croix-Rousse), les fleuves
+   * prolongés jusque dans la nuit, les ponts, le lac de la Tête d'Or, les quartiers et leurs
+   * arbres, et des lumières qui suivent les défis de leur quartier. */
+  private entourer(a: Alentours): void {
     const decor = new Group();
     decor.name = "alentours";
     this.scene.add(decor);
 
-    const sol = new Mesh(
-      disqueDuSol(new Color(SOL.pres), new Color(SOL.loin)),
-      // Le sol passe derrière ce qui est posé à plat sur lui (les rives, l'eau), même de loin.
-      new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
-    );
-    sol.receiveShadow = true;
-    decor.add(sol);
+    // Le sol : le relief, et au-delà un grand disque ; le relief passe devant lui, et l'un et
+    // l'autre derrière ce qui est posé à plat sur eux (les rives, l'eau), même de loin.
+    const sol = (geometrie: BufferGeometry, recul: number): Mesh => {
+      const objet = new Mesh(geometrie, new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: recul, polygonOffsetUnits: recul }));
+      objet.receiveShadow = true;
+      decor.add(objet);
+      return objet;
+    };
+    sol(disqueDuSol(new Color(a.sol.pres), new Color(a.sol.loin)), 3).position.y = -0.05;
+    sol(geometrieDuRelief(a), 1);
 
-    // Les fleuves : le tracé du plan, prolongé en amont et en aval. Les rives de lumière froide
-    // faiblissent en s'éloignant ; l'eau passe toujours devant sa rive.
-    const lits = RIVIERES.map((riviere, i) => {
-      const plan = riviere.points.split(" ").map((p): [number, number] => {
-        const [x = "0", z = "0"] = p.split(",");
-        return [Number(x), Number(z)];
-      });
-      const trace = [...(AMONT[i] ?? []), ...plan, ...(i === RIVIERES.length - 1 ? AVAL : [])];
-      return { ligne: recouper(trace, 14), largeur: riviere.largeur * U };
-    });
+    // Les fleuves : les rives de lumière froide faiblissent hors du plan ; l'eau passe toujours
+    // devant sa rive.
     const rive = new MeshBasicMaterial({ color: lueur(COULEURS.lumen, 0.92), vertexColors: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     const eau = new MeshStandardMaterial({ color: "#0c0d12", roughness: 0.3, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    for (const lit of lits) {
-      // Hors du plan, la rive n'est plus qu'un trait pâle : elle ne dispute pas la page au texte.
-      const eclat = (x: number, z: number): number => 0.14 + 0.86 * (1 - lisser(36, 150, Math.hypot(x - CENTRE.x, z - CENTRE.z)));
-      decor.add(new Mesh(ruban(lit.ligne, lit.largeur + 0.45, 0.015, eclat), rive));
-      const nappe = new Mesh(ruban(lit.ligne, lit.largeur, 0.03), eau);
+    const eclat = (x: number, z: number): number => 0.14 + 0.86 * (1 - lisser(36, 150, Math.hypot(x - CENTRE.x, z - CENTRE.z)));
+    for (const fleuve of a.fleuves) {
+      const ligne = recouper(fleuve.points, 14);
+      decor.add(new Mesh(ruban(ligne, fleuve.largeur + 0.45, 0.015, eclat), rive));
+      const nappe = new Mesh(ruban(ligne, fleuve.largeur, 0.03), eau);
       nappe.receiveShadow = true;
       decor.add(nappe);
     }
-
-    // La ville basse : une maison par case d'une trame, sauf là où il faut de la place.
-    const empreintes = [...this.immeubles.values()].map((immeuble) => {
-      const p = immeuble.racine.position;
-      return { x0: immeuble.mini.x + p.x, x1: immeuble.maxi.x + p.x, z0: immeuble.mini.z + p.z, z1: immeuble.maxi.z + p.z };
-    });
-    const ponts = PONTS.map(([x, y, w]) => ({ x0: x * U - 4, x1: (x + w) * U + 4, z0: (y - 0.5) * U - 1.5, z1: (y + 4.5) * U + 1.5 }));
-    let graine = 20261113;
-    const hasard = (): number => {
-      graine = (graine * 16807) % 2147483647;
-      return graine / 2147483647;
-    };
-    const maisons: Record<Toit, { place: Matrix4; teinte: Color }[]> = { plat: [], pignon: [], croupe: [] };
-    const pierres = PIERRES_BASSES.map((c) => new Color(c));
-    const cases = Math.ceil(RAYON_ALENTOURS / TRAME);
-    for (let i = -cases; i <= cases; i++) {
-      for (let j = -cases; j <= cases; j++) {
-        // Huit tirages par case, toujours : la ville est la même d'un affichage à l'autre.
-        const [t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0, t7 = 0] = Array.from({ length: 8 }, hasard);
-        // Des îlots de maisons serrées, séparés par des rues : une case sur cinq d'ouest en
-        // est, une sur quatre du nord au sud.
-        if (((i % 5) + 5) % 5 === 0 || ((j % 4) + 4) % 4 === 0) continue;
-        const x = CENTRE.x + i * TRAME + (t0 - 0.5) * 0.7;
-        const z = CENTRE.z + j * TRAME + (t1 - 0.5) * 0.7;
-        const rayon = Math.hypot(x - CENTRE.x, z - CENTRE.z);
-        // La ville se défait vers ses bords : des vides, puis plus rien.
-        if (rayon > RAYON_ALENTOURS || t2 > 0.94 - 0.62 * lisser(170, RAYON_ALENTOURS, rayon)) continue;
-        const largeur = 3.7 + 1.6 * t3;
-        const profondeur = 3.7 + 1.6 * t4;
-        const demi = Math.max(largeur, profondeur) / 2;
-        // Les quais restent libres.
-        const quai = Math.min(...lits.map((lit) => versLaLigne(x, z, lit.ligne) - lit.largeur / 2));
-        if (quai < 2.6 + demi) continue;
-        if (ponts.some((p) => x > p.x0 - demi && x < p.x1 + demi && z > p.z0 - demi && z < p.z1 + demi)) continue;
-        // Chaque immeuble garde ses abords et son parvis (là où son nom est écrit), et rien
-        // de haut ne s'approche de lui : la caméra le regarde de trois quarts.
-        let libre = Infinity;
-        let parvis = false;
-        for (const e of empreintes) {
-          libre = Math.min(libre, Math.hypot(Math.max(e.x0 - x, 0, x - e.x1), Math.max(e.z0 - z, 0, z - e.z1)));
-          if (x > e.x0 - 2 - demi && x < e.x1 + 2 + demi && z > e.z1 - 1 && z < e.z1 + 8 + demi) parvis = true;
-        }
-        if (parvis || libre < 3.4 + demi) continue;
-        const hauteur = Math.min(2.2 + 2.6 * t6 * t6 + (t7 > 0.93 ? 1.6 : 0), 1.4 + 0.34 * (libre - demi));
-        if (hauteur < 1.8) continue;
-        const toit: Toit = t7 < 0.42 ? "pignon" : t7 < 0.68 ? "croupe" : "plat";
-        // Le faîte d'est en ouest ou du nord au sud, à quelques degrés près.
-        const place = new Matrix4()
-          .makeTranslation(x, 0, z)
-          .multiply(new Matrix4().makeRotationY((t5 - 0.5) * 0.1 + (t5 < 0.5 ? 0 : Math.PI / 2)))
-          .multiply(new Matrix4().makeScale(largeur, hauteur, profondeur));
-        const teinte = (pierres[Math.floor(t6 * pierres.length)] ?? new Color(PIERRES_BASSES[0])).clone().multiplyScalar(0.34 + 0.66 * penombre(x, z));
-        maisons[toit].push({ place, teinte });
-      }
+    for (const [cx, cz, rx, rz, angle] of a.lacs) {
+      const bord = new Shape();
+      bord.absellipse(0, 0, rx, rz, 0, Math.PI * 2, false, 0);
+      const lac = new Mesh(new ShapeGeometry(bord, 48).rotateX(-Math.PI / 2).rotateY(angle), eau);
+      lac.position.set(cx, 0.03, cz);
+      lac.receiveShadow = true;
+      decor.add(lac);
     }
-    const pierreBasse = new MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
-    for (const toit of ["plat", "pignon", "croupe"] as const) {
-      const liste = maisons[toit];
-      const groupe = new InstancedMesh(maison(toit), pierreBasse, liste.length);
-      liste.forEach(({ place, teinte }, k) => {
-        groupe.setMatrixAt(k, place);
-        groupe.setColorAt(k, teinte);
+    const tablier = new MeshStandardMaterial({ color: "#8f879a", roughness: 0.7 });
+    for (const [x0, x1, z0, z1, h] of a.ponts) {
+      const pont = new Mesh(new BoxGeometry(x1 - x0, h, z1 - z0), tablier);
+      pont.position.set((x0 + x1) / 2, h / 2, (z0 + z1) / 2);
+      pont.castShadow = true;
+      pont.receiveShadow = true;
+      decor.add(pont);
+    }
+
+    // Les bâtiments et les arbres : une copie étirée de leur forme, de la teinte de leur
+    // quartier, plus sombre loin du plan.
+    const teintes = a.teintes.map((c) => new Color(c));
+    const defaut = new Color("#5d5567");
+    const matrice = new Matrix4();
+    const couleur = new Color();
+    const parForme = (liste: number[], pas: number): Map<number, number[]> => {
+      const groupes = new Map<number, number[]>();
+      for (let k = 0; k + pas <= liste.length; k += pas) {
+        const forme = liste[k] ?? 0;
+        const debuts = groupes.get(forme) ?? [];
+        debuts.push(k);
+        groupes.set(forme, debuts);
+      }
+      return groupes;
+    };
+    const peupler = (liste: number[], materiau: Material): void => {
+      for (const [forme, debuts] of parForme(liste, 10)) {
+        const faces = a.formes[a.noms[forme] ?? ""];
+        if (!faces) continue;
+        const copies = new InstancedMesh(geometrieDeForme(faces), materiau, debuts.length);
+        debuts.forEach((k, i) => {
+          const [x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, angle = 0, teinte = 0, assombri = 1] = liste.slice(k + 1, k + 10);
+          copies.setMatrixAt(i, placer(matrice, x, y, z, angle, sx, sy, sz));
+          copies.setColorAt(i, couleur.copy(teintes[teinte] ?? defaut).multiplyScalar(assombri));
+        });
+        copies.castShadow = true;
+        copies.receiveShadow = true;
+        decor.add(copies);
+      }
+    };
+    peupler(a.batis, new MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+    peupler(a.arbres, new MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
+
+    // Les lumières : des fenêtres et des réverbères.
+    for (const [forme, debuts] of parForme(a.lumieres, 8)) {
+      const nom = a.noms[forme] ?? "";
+      const faces = a.formes[nom];
+      const taille = TAILLES_LUMIERES[nom];
+      if (!faces || !taille) continue;
+      const lumieres: LumieresAlentours = {
+        maillage: new InstancedMesh(geometrieDeForme(faces), new MeshBasicMaterial(), debuts.length),
+        secteurs: new Uint8Array(debuts.length),
+        rangs: new Float32Array(debuts.length),
+        forces: new Float32Array(debuts.length),
+      };
+      debuts.forEach((k, i) => {
+        const [x = 0, y = 0, z = 0, angle = 0, secteur = 0, rang = 1, force = 1] = a.lumieres.slice(k + 1, k + 8);
+        // La lanterne est centrée sur sa hauteur ; la fenêtre part de son appui.
+        lumieres.maillage.setMatrixAt(i, placer(matrice, x, nom === "lampe" ? y - taille[1] / 2 : y, z, angle, ...taille));
+        lumieres.secteurs[i] = secteur;
+        lumieres.rangs[i] = rang;
+        lumieres.forces[i] = force;
       });
-      groupe.castShadow = true;
-      groupe.receiveShadow = true;
-      decor.add(groupe);
+      decor.add(lumieres.maillage);
+      this.lumieresAlentours.push(lumieres);
+    }
+    this.secteursAlentours = a.secteurs;
+    this.colorerAlentours();
+  }
+
+  /** Chaque lumière des alentours : ambre si son rang est sous la part gagnée de son quartier,
+   * froide sinon (éteinte sur le grand écran). */
+  private colorerAlentours(): void {
+    const parts = this.partsAlentours ?? [];
+    const couleur = new Color();
+    for (const { maillage, secteurs, rangs, forces } of this.lumieresAlentours) {
+      for (let i = 0; i < rangs.length; i++) {
+        const gagnee = (rangs[i] ?? 1) < (parts[secteurs[i] ?? 0] ?? 0);
+        const base = gagnee ? LUEURS_ALENTOURS.chaude : this.eteintes ? LUEURS_ALENTOURS.eteinte : LUEURS_ALENTOURS.froide;
+        maillage.setColorAt(i, couleur.copy(base).multiplyScalar(forces[i] ?? 1));
+      }
+      if (maillage.instanceColor) maillage.instanceColor.needsUpdate = true;
     }
   }
 
@@ -988,6 +1030,17 @@ export class Maquette {
     }
     const toutes = quartiers.flatMap((q) => q.fenetres);
     this.partVoulue = toutes.length ? toutes.filter((f) => f.etat === "resolu").length / toutes.length : 0;
+    // Les alentours : la part gagnée de chaque quartier allume ses lumières. Au premier
+    // affichage, elles sont déjà dans leur état ; ensuite, elles passent à l'ambre peu à peu.
+    if (this.lumieresAlentours.length) {
+      this.eteintes = toutes.some((f) => f.eteinte);
+      this.partsVoulues = this.secteursAlentours.map((id) => {
+        const q = quartiers.find((autre) => autre.immeuble === id);
+        return q?.fenetres.length ? q.fenetres.filter((f) => f.etat === "resolu").length / q.fenetres.length : 0;
+      });
+      this.partsAlentours ??= [...this.partsVoulues];
+      this.colorerAlentours();
+    }
     this.appliquerSurvol();
     this.bouge = true;
     this.demander();
@@ -1382,6 +1435,17 @@ export class Maquette {
         if (this.lointaines.instanceColor) this.lointaines.instanceColor.needsUpdate = true;
       }
       if (this.part !== this.partVoulue) encore = true;
+    }
+
+    const parts = this.partsAlentours;
+    if (parts && parts.some((p, i) => p !== this.partsVoulues[i])) {
+      this.partsAlentours = parts.map((p, i) => {
+        const voulue = this.partsVoulues[i] ?? 0;
+        const suite = this.options.calme ? voulue : entre(p, voulue, 1 - Math.exp(-ecoule * 2.5));
+        return Math.abs(suite - voulue) < 0.002 ? voulue : suite;
+      });
+      this.colorerAlentours();
+      encore = true;
     }
 
     this.composition.render();
