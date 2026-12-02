@@ -101,7 +101,10 @@ c'est un bloc au-dessus de la liste. Elle reste l'unique audace de la page.
   les niches et les fenêtres sont posées en applique.
 - **Fenêtre disponible** : éteinte, cernée de `--claire` (2 px à l'écran ; 3 px survolée,
   4 px ouverte). **Fil** : chaud sur la partie gagnée, toujours visible ; `--douce` jusqu'à la
-  fenêtre ouverte et froid au-delà, seulement dans le quartier choisi.
+  fenêtre ouverte et froid au-delà, seulement dans le quartier choisi. Pas de bout libre en
+  volume (`filTendu`, dans `lib/ville.ts`) : le bout qui pend, sur le dessin, sous la fenêtre
+  d'un défi sans prédécesseur dans son quartier flotterait devant la façade. Sous la première
+  fenêtre, il n'y a rien ; sous une autre, la guirlande vient de la fenêtre précédente.
 - **Noms des immeubles** : Lumignons 24 px (21 px sur téléphone), liseré `--eau` ; au-dessus de
   l'immeuble pour la rangée du nord, à ses pieds pour les autres. Aucun nom sous l'interface,
   ni pour l'immeuble choisi (son nom est le titre de la liste).

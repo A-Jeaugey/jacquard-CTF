@@ -6,7 +6,7 @@
   import type { Maquette, Marges, QuartierScene, Reperes } from "../../lib/maquette3d";
   import { t } from "../../lib/strings";
   import { typo } from "../../lib/typo";
-  import { emplacementDe, etatDe, fil, pointsDuFil, type Quartier } from "../../lib/ville";
+  import { emplacementDe, etatDe, filTendu, pointsDuFil, type Quartier } from "../../lib/ville";
   import Ville from "./Ville.svelte";
 
   // La ville en volume (frontend/DESIGN.md) : la maquette du plan de Lyon, rendue en temps réel
@@ -94,7 +94,7 @@
           const fen = q.fenetres[i];
           return fen ? [{ id: d.id, etat: froid(d.id) ? ("verrouille" as const) : etatDe(d), fen, eteinte: nuit }] : [];
         }),
-        fils: (decor ? [] : fil(q)).map((troncon) => ({
+        fils: (decor ? [] : filTendu(q)).map((troncon) => ({
           vers: troncon.vers,
           etat: froid(troncon.vers) ? ("verrouille" as const) : troncon.etat,
           points: pointsDuFil(troncon.d),

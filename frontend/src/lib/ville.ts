@@ -526,18 +526,39 @@ export function fil(q: Quartier): Troncon[] {
       return [{ vers: d.id, etat, d: `M${bx} ${by}q-5 ${chute / 2} -3 ${chute}` }];
     }
     const pf = q.fenetres[q.defis.indexOf(precedent)];
-    if (!pf) return [];
-    if (f.y + f.h < pf.y) {
-      // Fenêtre au-dessus (tour, rangée supérieure) : le fil longe le flanc.
-      const x = Math.max(pf.x + pf.w, f.x + f.w) + 3;
-      const y0 = pf.y + pf.h / 2;
-      const y1 = f.y + f.h / 2;
-      return [{ vers: d.id, etat, d: `M${x} ${y0}Q${x + 8} ${(y0 + y1) / 2} ${x} ${y1}` }];
-    }
-    const a0 = { x: pf.x + pf.w / 2, y: pf.y + pf.h + 3 };
-    const a1 = { x: f.x + f.w / 2, y: f.y + f.h + 3 };
-    const creux = Math.max(4, Math.min(24, 2 * (sol - Math.max(a0.y, a1.y) - 2)));
-    return [{ vers: d.id, etat, d: `M${a0.x} ${a0.y}Q${(a0.x + a1.x) / 2} ${Math.max(a0.y, a1.y) + creux} ${a1.x} ${a1.y}` }];
+    return pf ? [{ vers: d.id, etat, d: entreFenetres(pf, f, sol) }] : [];
+  });
+}
+
+/** Le fil d'une fenêtre à la suivante : une guirlande sous elles, ou le long du flanc si la
+ * suivante est au-dessus. */
+function entreFenetres(pf: Fen, f: Fen, sol: number): string {
+  if (f.y + f.h < pf.y) {
+    // Fenêtre au-dessus (tour, rangée supérieure) : le fil longe le flanc.
+    const x = Math.max(pf.x + pf.w, f.x + f.w) + 3;
+    const y0 = pf.y + pf.h / 2;
+    const y1 = f.y + f.h / 2;
+    return `M${x} ${y0}Q${x + 8} ${(y0 + y1) / 2} ${x} ${y1}`;
+  }
+  const a0 = { x: pf.x + pf.w / 2, y: pf.y + pf.h + 3 };
+  const a1 = { x: f.x + f.w / 2, y: f.y + f.h + 3 };
+  const creux = Math.max(4, Math.min(24, 2 * (sol - Math.max(a0.y, a1.y) - 2)));
+  return `M${a0.x} ${a0.y}Q${(a0.x + a1.x) / 2} ${Math.max(a0.y, a1.y) + creux} ${a1.x} ${a1.y}`;
+}
+
+/** Le fil en volume (frontend/DESIGN.md) : sans bout libre. Sur le dessin, un défi sans
+ * prédécesseur dans son quartier fait pendre un bout de fil sous sa fenêtre ; en volume, ce
+ * bout flotterait devant la façade. Sous la première fenêtre, il n'y a donc rien (la guirlande
+ * commence là) ; sous une autre, la guirlande vient de la fenêtre précédente. La bande-annonce
+ * fait de même (video/3d/construire.py du pack Traboules, `guirlande`). */
+export function filTendu(q: Quartier): Troncon[] {
+  const parId = new Map(q.defis.map((d) => [d.id, d]));
+  return q.defis.flatMap((d, i) => {
+    const f = q.fenetres[i];
+    if (!f) return [];
+    const precedent = (d.after ?? []).map((id) => parId.get(id)).find(Boolean);
+    const pf = precedent ? q.fenetres[q.defis.indexOf(precedent)] : q.fenetres[i - 1];
+    return pf ? [{ vers: d.id, etat: etatDe(d), d: entreFenetres(pf, f, q.gabarit.h) }] : [];
   });
 }
 
